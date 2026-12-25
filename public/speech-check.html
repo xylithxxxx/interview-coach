@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>语音识别能力自检 · 面试教练</title>
+    <style>
+      :root { color-scheme: light; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; padding: 24px; background: #f7f3ea; color: #1f2937;
+        font: 14px/1.6 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      h2 { font-size: 15px; margin: 0 0 8px; }
+      p.hint { color: #6b7280; margin: 0 0 16px; }
+      section { background: #fff; border: 1px solid #e5e0d5; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+      button {
+        font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid #c9c2b3;
+        background: #fff; cursor: pointer; margin: 0 8px 8px 0;
+      }
+      button.primary { background: #1f2937; color: #fff; border-color: #1f2937; }
+      button:disabled { opacity: 0.5; cursor: not-allowed; }
+      input, select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid #c9c2b3; }
+      pre { margin: 8px 0 0; padding: 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; overflow: auto; max-height: 260px; white-space: pre-wrap; word-break: break-word; }
+      .transcript { min-height: 56px; padding: 10px 12px; border: 1px dashed #c9c2b3; border-radius: 8px; background: #fcfbf8; }
+      .transcript__interim { color: #9ca3af; }
+      .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+      .kv dt { color: #6b7280; }
+      .kv dd { margin: 0; word-break: break-all; }
+      .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+      .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #eef2f7; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>语音识别能力自检</h1>
+    <p class="hint">
+      这个页面不加载应用代码，只用浏览器原生的 <code>SpeechRecognition</code>（Web Speech API）——用来单独验证
+      「浏览器到底能不能把语音识别成文字」。开发服务下地址：<code>/speech-check.html</code>。
+    </p>
+
+    <section>
+      <h2>环境</h2>
+      <dl class="kv" id="env"></dl>
+    </section>
+
+    <section>
+      <h2>1. 查询可用性（available / install）</h2>
+      <div class="row">
+        <label>语言 <input id="lang" value="zh-CN" size="8" /></label>
+        <button id="check">检查 available()</button>
+        <button id="install">install() 下载本地语言包（需要点击手势）</button>
+      </div>
+      <pre id="availOut">还没检查</pre>
+    </section>
+
+    <section>
+      <h2>2. 实际识别（裸 SpeechRecognition）</h2>
+      <div class="row">
+        <button id="startLocal" class="primary">开始（端侧 processLocally=true）</button>
+        <button id="startCloud" class="primary">开始（浏览器默认 / 云端）</button>
+        <button id="stop" disabled>停止</button>
+        <label><input type="checkbox" id="continuous" checked /> continuous</label>
+        <label><input type="checkbox" id="interim" checked /> interimResults</label>
+      </div>
+      <div style="margin-top: 10px" class="transcript" id="transcript">
+        <span class="hint">字幕会显示在这里…</span>
+      </div>
+      <pre id="eventLog">事件日志（每条都带相对开始的时间，单位 ms）</pre>
+    </section>
+
+    <script>
+      ;(function () {
+        const $ = (id) => document.getElementById(id)
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition
+
+        const env = {
+          浏览器: navigator.userAgent,
+          安全上下文: String(window.isSecureContext),
+          SpeechRecognition: SR ? '有' : '没有（不支持 Web Speech API）',
+          'SpeechRecognition.available': SR && typeof SR.available === 'function' ? '有' : '没有',
+          'SpeechRecognition.install': SR && typeof SR.install === 'function' ? '有' : '没有',
+          'navigator.language': navigator.language
+        }
+        for (const [k, v] of Object.entries(env)) {
+          const dt = document.createElement('dt')
+          dt.textContent = k
+          const dd = document.createElement('dd')
+          dd.textContent = v
+          $('env').append(dt, dd)
+        }
+
+        function setOut(id, text) {
+          $(id).textContent = text
+        }
+
+        function ready() {
+          if (!SR) {
+            setOut('availOut', '当前浏览器没有 SpeechRecognition，无法自检。')
+            throw new Error('no SpeechRecognition')
+          }
+        }
+
+        $('check').addEventListener('click', async () => {
+          try {
+            ready()
+          } catch {
+            return
+          }
+          const lang = $('lang').value.trim() || 'zh-CN'
+          const lines = []
+          const probe = async (label, options) => {
+            try {
+              lines.push(label + ' => ' + (await SR.available(options)))
+            } catch (err) {
+              lines.push(label + ' => 抛错 ' + (err && err.name) + ' ' + err)
+            }
+          }
+          await probe('云端（processLocally=false）', { langs: [lang] })
+          await probe('端侧 quality=command（默认）', { langs: [lang], processLocally: true })
+          await probe('端侧 quality=dictation', { langs: [lang], processLocally: true, quality: 'dictation' })
+          await probe('端侧 quality=conversation', { langs: [lang], processLocally: true, quality: 'conversation' })
+          setOut('availOut', lines.join('\n'))
+        })
+
+        $('install').addEventListener('click', async () => {
+          try {
+            ready()
+          } catch {
+            return
+          }
+          if (typeof SR.install !== 'function') {
+            setOut('availOut', '这个浏览器没有 SpeechRecognition.install()')
+            return
+          }
+          const lang = $('lang').value.trim() || 'zh-CN'
+          setOut('availOut', '正在下载 ' + lang + ' 本地语言包…')
+          const t0 = Date.now()
+          try {
+            const ok = await SR.install({ langs: [lang], processLocally: true })
+            setOut('availOut', 'install() 返回 ' + ok + '（耗时 ' + Math.round((Date.now() - t0) / 1000) + 's）')
+          } catch (err) {
+            setOut('availOut', 'install() 抛错：' + (err && err.name) + ' ' + err)
+          }
+        })
+
+        let rec = null
+        let t0 = 0
+        const logs = []
+        let finalText = ''
+        let interimText = ''
+
+        function log(ev, extra) {
+          const line = '+' + (Date.now() - t0) + 'ms  ' + ev + (extra ? '  ' + extra : '')
+          logs.push(line)
+          $('eventLog').textContent = logs.join('\n')
+        }
+
+        function renderTranscript() {
+          const el = $('transcript')
+          el.innerHTML = ''
+          const f = document.createElement('span')
+          f.textContent = finalText
+          const i = document.createElement('span')
+          i.className = 'transcript__interim'
+          i.textContent = interimText
+          el.append(f, i)
+          if (!finalText && !interimText) {
+            const hint = document.createElement('span')
+            hint.className = 'hint'
+            hint.textContent = '字幕会显示在这里…'
+            el.append(hint)
+          }
+        }
+
+        function start(processLocally) {
+          try {
+            ready()
+          } catch {
+            return
+          }
+          if (rec) {
+            try {
+              rec.abort()
+            } catch {}
+          }
+          finalText = ''
+          interimText = ''
+          logs.length = 0
+          renderTranscript()
+          $('eventLog').textContent = '事件日志（每条都带相对开始的时间，单位 ms）'
+
+          rec = new SR()
+          rec.lang = $('lang').value.trim() || 'zh-CN'
+          rec.continuous = $('continuous').checked
+          rec.interimResults = $('interim').checked
+          rec.maxAlternatives = 1
+          rec.processLocally = processLocally
+
+          rec.onstart = () => log('start')
+          rec.onaudiostart = () => log('audiostart')
+          rec.onspeechstart = () => log('speechstart')
+          rec.onspeechend = () => log('speechend')
+          rec.onaudioend = () => log('audioend')
+          rec.onnomatch = () => log('nomatch')
+          rec.onerror = (e) => log('error', e.error + (e.message ? ' — ' + e.message : ''))
+          rec.onend = () => {
+            log('end')
+            $('stop').disabled = true
+          }
+          rec.onresult = (e) => {
+            let newlyFinal = ''
+            let interim = ''
+            for (let i = e.resultIndex; i < e.results.length; i += 1) {
+              const r = e.results[i]
+              const text = (r[0] && r[0].transcript) || ''
+              if (r.isFinal) newlyFinal += text
+              else interim += text
+            }
+            if (newlyFinal) finalText += newlyFinal
+            interimText = interim
+            renderTranscript()
+            log(
+              'result',
+              'resultIndex=' + e.resultIndex + ' · ' + e.results.length + ' 条 · final="' + newlyFinal + '" interim="' + interim + '"'
+            )
+          }
+
+          t0 = Date.now()
+          try {
+            rec.start()
+            log('call:start', 'processLocally=' + processLocally + ' lang=' + rec.lang)
+            $('stop').disabled = false
+          } catch (err) {
+            log('start 抛错', (err && err.name) + ' ' + err)
+          }
+        }
+
+        $('startLocal').addEventListener('click', () => start(true))
+        $('startCloud').addEventListener('click', () => start(false))
+        $('stop').addEventListener('click', () => {
+          if (!rec) return
+          log('call:stop')
+          try {
+            rec.stop()
+          } catch (err) {
+            log('stop 抛错', String(err))
+          }
+        })
+      })()
+    </script>
+  </body>
+</html>

@@ -79,7 +79,9 @@ npm start         # 生产服务（先 build）
    - 现象：录音成功、字幕区一直空、答完转写也是空；`available()` 是 `available`，日志里 SODA 已打 `Final recognition has been created`，但页面收不到 `result`。
    - 两层原因：① 应用层：`onresult` 只认 `isFinal`，而 `stop()`/`onend` 又把 `interimText` 清空 → 最后一句话丢字（现在 `onend` 会 `commitSpeechTranscript()`）；② 浏览器层：端侧引擎真的一条 `result` 都不派发（换裸 `SpeechRecognition` 一样）→ 只能 `speechstart` 后 4s 看门狗 `decideSilentEngine()` 换引擎再试，两边都不出字就停下说明白。
    - **测试**：`src/test/speechRecognition.test.ts`（纯函数）+ `src/test/useSpeechRecognition.test.ts`（jsdom + @testing-library/react 驱动 hook 的完整事件链）。改语音识别必须两边都跑。
-   - 复现用 `say -v Tingting -o x.aiff "…" && afconvert -f WAVE -d LEI16@16000 -c 1 x.aiff x.wav` + Chrome `--use-file-for-fake-audio-capture=x.wav`（profile 要有已装的 zh-CN 语言包）。
+   - 复现用 `say -v Tingting -o x.aiff "…" && afconvert -f WAVE -d LEI16@16000 -c 1 x.aiff x.wav` + Chrome `--no-sandbox --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --use-file-for-fake-audio-capture=x.wav`（profile 要有已装的 zh-CN 语言包）。
+   - **假麦克风必须加 `--no-sandbox` 并先验 RMS**：不加沙箱读不到 `/tmp/*.wav`（stderr 有 `Failed to read … as input to the fake device`），识别器拿到的是全 0 —— 会得出「识别器不出字」的假结论。用 `getUserMedia` + `AudioContext` 抓假麦克风算 RMS（0 vs 0.147）/ 包络相关性（r≈0.77）确认音频真的在流。
+   - 独立自检页 `public/speech-check.html`（`/speech-check.html`）不加载应用代码，可直接看 `available()`（quality）与事件时间线；Chrome 159 实测 `quality=command` 可用、`dictation/conversation` `unavailable`。
 
 ## 修 bug 工作流
 

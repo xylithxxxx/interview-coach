@@ -2,6 +2,23 @@
 
 本文件记录产品迭代与缺陷修复。日期使用本地开发日期；版本号当前与 `package.json` 对齐。
 
+## [0.1.0] - 2026-12-25 — 语音识别能力自检页 + 假麦克风复现教训
+
+### Added
+
+- `public/speech-check.html`（`/speech-check.html`，不加载应用代码的独立自检页）：显示浏览器环境、`SpeechRecognition.available()` 各 `quality` 结果、`install()` 下载、端侧/云端切换开始识别，并带时间戳记录 `start/audiostart/speechstart/result/nomatch/error/speechend/audioend/end` 与实时字幕——用来把「浏览器能不能把语音识别成字」单独测出来，和应用的 `useSpeechRecognition` 封装解耦。
+
+### Fixed
+
+- 更正 2026-12-25 语音复盘的证据：第一版复现脚本的假麦克风其实是**静音**——Chrome 沙箱挡住音频服务读 `/tmp/*.wav`（stderr：`Failed to read /tmp/answer-zh.wav as input to the fake device. Try disabling the sandbox with --no-sandbox.`）。加 `--no-sandbox` 后抓假麦克风 RMS 从 0 变为 0.147（与源文件包络相关 r≈0.77），再用真实音频重测。
+- 用真实音频重测的结论：Chrome 159.0.8154.113 端侧识别（`processLocally=true`，zh-CN/en-US）仍只触发 `start → audiostart → speechstart`，SODA 日志有 `TerseProcessor HasRecognitionEvent With Final`，但 15s/30s 内页面 0 个 `result`；云端（`processLocally=false`）20s 内既无 `result` 也无 `error`（连接被阻断后挂住）。`available()`：`command=available`，`dictation/conversation=unavailable`（前者走 Small Expert Model、后者走 Gemini Nano）。对照 Edge 云端能派发 `result` 事件。
+- 文档：`docs/DEV-HANDOFF.md` §11 复盘按上述证据重写；`AGENTS.md` 踩坑 #9 补「假麦克风必须先验 RMS」；`docs/ARCHITECTURE.md` §3 补 `quality` 字段与自检页入口。
+
+### Verified
+
+- 独立自检页在 Chrome 159 + `--no-sandbox` 假麦克风下可用：`available()` 输出 4 行；端侧 `startLocal` → `+4ms start / +921ms audiostart / +4416ms speechstart`，`stop()` 后 `speechend → audioend → end`。
+- `npm run check` 通过（10 个测试文件 / 43 个测试）。
+
 ## [0.1.0] - 2026-12-25 — 修复「录音成功但转写为空」
 
 ### Fixed

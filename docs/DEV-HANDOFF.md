@@ -19,7 +19,7 @@
 - TypeScript 严格检查通过。
 - Vitest：10 个测试文件、43 个测试通过（新增 `useSpeechRecognition.test.ts` 等 14 个用例）。
 - Vite 生产构建 + PWA 预缓存生成通过。
-- 浏览器验证（2026-12-25，Chrome 159 + `say` 合成中文语音灌入假麦克风）：端侧识别只触发 `speechstart`、不派发 `result` → 4s 后自动切云端 → 仍无字幕 → 停止并提示「端侧识别和云端识别都试过了…录音已保留…」。
+- 浏览器验证（2026-12-25，Chrome 159 + `say` 合成中文语音 + `--no-sandbox` 假麦克风，已确认音频非静音）：端侧识别只触发 `speechstart`、不派发 `result` → 4s 后自动切云端 → 仍无字幕 → 停止并提示「端侧识别和云端识别都试过了…录音已保留…」；独立自检页 `/speech-check.html`。
 
 **交接快照时的仓库状态**：仓库尚无 Git 提交，当前文件均为未提交状态。若后续已建立提交，以 Git 历史为准。
 
@@ -326,11 +326,12 @@ React Pages / Components
 
 - **现象**：点「开始说」→ 录音成功（有音频、有计时），字幕区一直是空的；点「答完了」后转写 textarea 也是空的。用户侧反馈「语音识别应该是浏览器加载的（端侧语言包）做的，但录音成功后没有文本」。
 - **先查了什么**：`npm test` 里只有 `speechRecognition.test.ts` 的纯策略函数（chooseSpeechEngine / decideSpeechError / 文案），**没有**覆盖「result 事件 → finalText」的测试；12-24 的浏览器验证只确认了 `start → audiostart`（合成麦克风没有语音内容），没验证过真出字。
-- **复现（可重跑）**：`say -v Tingting -o /tmp/answer-zh.aiff "…" && afconvert -f WAVE -d LEI16@16000 -c 1 … /tmp/answer-zh.wav`，Chrome 159 带 `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream --use-file-for-fake-audio-capture=/tmp/answer-zh.wav`，profile 用已装 zh-CN 语言包的目录；页面里 `new SpeechRecognition()` + `processLocally = true` 监听 `start/audiostart/speechstart/result/error/end`。
-- **两层根因**：
-  1. 应用层：`useSpeechRecognition.onresult` 只认 `isFinal`，`stop()` 和 `onend` 都会 `setInterimText('')` → 浏览器把最后一句话留在 interim、不补 final（`onend` 时不补）时，文字被直接丢掉。
-  2. 浏览器层：Chrome 159 的端侧识别 `start → audiostart → speechstart` 全正常、`--enable-logging=stderr` 里 SODA 也打了 `Final recognition has been created`，但页面**从来收不到 `result` 事件**（`en-US` 语言包、`interimResults` 开关、`continuous`、`maxAlternatives`、`WebSpeechTimestamps` 开关都试过，无差异；换裸 `SpeechRecognition` 也一样 → 不是 hook 的问题）。
+- **独立能力自检（不加载应用代码）**：`http://localhost:5173/speech-check.html`（`public/speech-check.html`，构建后同样在 `/speech-check.html`）——裸 `SpeechRecognition`，可查 `available()`/`install()`、切换端侧/云端、看 `start/audiostart/speechstart/result/error/end` 事件时间线。复现脚本同款思路：`say -v Tingting -o /tmp/answer-zh.aiff "…" && afconvert -f WAVE -d LEI16@16000 -c 1 … /tmp/answer-zh.wav`，Chrome 159 带 `--no-sandbox --use-fake-device-for-media-stream --use-fake-ui-for-media-stream --use-file-for-fake-audio-capture=/tmp/answer-zh.wav`。
+- **踩到的坑：第一版假麦克风其实是静音**：没加 `--no-sandbox` 时 Chrome 音频服务读不到 `/tmp/answer-zh.wav`，stderr 有 `ERROR:media/audio/simple_sources.cc:35] Failed to read /tmp/answer-zh.wav as input to the fake device. Try disabling the sandbox with --no-sandbox.`，识别器拿到的是全 0。用 `getUserMedia` + `AudioContext` 抓假麦克风算 RMS（0 vs 0.147）才发现；加 `--no-sandbox` 后抓到的包络与源文件相关 r≈0.77，确认喂进去的就是那段 TTS。**以后做假麦克风验证：① 必须加 `--no-sandbox`；② 先用 RMS / 包络相关性确认音频真的在流。**
+- **两层根因**（修好假麦克风、用真实音频重测后都仍然成立）：
+  1. 应用层：`useSpeechRecognition.onresult` 只认 `isFinal`，`stop()` 和 `onend` 都会 `setInterimText('')` → 浏览器把最后一句话留在 interim、不补 final 时，文字被直接丢掉。
+  2. 浏览器层：Chrome 159.0.8154.113 端侧识别（`processLocally=true`）`start → audiostart → speechstart` 全正常，`--enable-logging=stderr` 里 SODA 日志有 `TerseProcessor HasRecognitionEvent With Final`，但页面 **15s / 30s 内从来没收到 `result`**。`continuous`/`interimResults` 四种组合、`zh-CN`/`en-US`、`quality=command`（默认）都一样；`dictation`/`conversation` 的 `available()` 是 `unavailable`（dictation 走 Small Expert Model、conversation 走 Gemini Nano，还带开关/语言限制）。云端（`processLocally=false`）20s 内既无 `result` 也无 `error`（连接被网络阻断后挂住）。对照：Edge 云端能派发 25 个 `result`（事件监听方式没问题）。
 - **修复**：见 `docs/CHANGELOG.md` 2026-12-25 条目 —— `commitSpeechTranscript()` 在 `onend` 提交临时字幕；`speechstart` 后 4s 无 `result` 的静默看门狗 `decideSilentEngine()` 在端侧/云端之间互切一次，两边都没字时停下并说清楚；`useSpeechRecognition.test.ts` 用假 `SpeechRecognition` 驱动 hook 补回归测试。
-- **下次排查顺序**：`git log` 看测试有没有覆盖事件链 → 用假音频文件复现 → 在页面里加 `addEventListener('result'|'error'|'speechstart'|'end')` 打点 → `--enable-logging=stderr` 看 SODA 日志 → 再判断是浏览器层还是应用层。
-- **相关代码 / 测试**：`src/lib/speechRecognition.ts`（`applySpeechResult` / `commitSpeechTranscript` / `decideSilentEngine`）、`src/hooks/useSpeechRecognition.ts`、`src/test/speechRecognition.test.ts`、`src/test/useSpeechRecognition.test.ts`。
-- **尚未验证的边界**：能真的出字的引擎上（云端可达 / 端侧正常的 Chrome）整条链路；真人录音的端侧识别。
+- **下次排查顺序**：先开 `/speech-check.html`（或 `addEventListener('result'|'error'|'speechstart'|'end')` 打点）→ 确认假麦克风 RMS 非 0 → `--enable-logging=stderr --vmodule=speech*=3` 看 SODA 日志 → 再判断是浏览器层还是应用层。
+- **相关代码 / 测试**：`src/lib/speechRecognition.ts`（`applySpeechResult` / `commitSpeechTranscript` / `decideSilentEngine`）、`src/hooks/useSpeechRecognition.ts`、`src/test/speechRecognition.test.ts`、`src/test/useSpeechRecognition.test.ts`、`public/speech-check.html`。
+- **尚未验证的边界**：能真的出字的引擎上（云端可达 / 端侧正常的 Chrome）整条链路；真人录音的端侧识别；Chrome 159 端侧 `result` 不派发是不是版本回归（未找到对应 issue）。

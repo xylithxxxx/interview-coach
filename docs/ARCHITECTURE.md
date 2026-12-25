@@ -59,6 +59,8 @@ Node HTTP server ─────────────┘
   - 两个引擎都试过仍无字幕 → 停止并给 `describeSpeechFailure('silent')` 文案（「端侧识别和云端识别都试过了…录音已保留…」）；`network` 停止时若端侧也已经试过，同样用 `silent` 文案；
   - 背景：Chrome 159 端侧识别（`processLocally=true`）会 `start → audiostart → speechstart` 但不派发 `result`（SODA 日志已产出 final）。
 - `start()` 抛错（上一轮未收尾）→ 最多 5 次延时重启；拿到 `onresult` 后清空 `network` 重试计数。
+- Chrome 139+ 的 `SpeechRecognition` 还有 `quality`（`command` 默认 / `dictation` / `conversation`，先用 `available({quality})` 查）。实测 Chrome 159 只有 `command` 可用（`dictation` 走 Small Expert Model、`conversation` 走 Gemini Nano，均 `unavailable`）；应用没有设置 `quality`，即默认 `command`。
+- 独立能力自检页：`public/speech-check.html`（`/speech-check.html`）——不加载应用代码，裸 `SpeechRecognition` + 事件时间线，用来区分「浏览器识别能力不行」还是「应用封装有问题」。
 4. 主答提交时调用 `pickNextFollowUp()`：
    - 仅在主答存在 `missing` 必答要点时追问；
    - 跳过明确回答“不知道/没想好”的作答；
