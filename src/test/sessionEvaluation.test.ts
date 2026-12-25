@@ -53,7 +53,11 @@ describe('session evaluation cache', () => {
     const first = await evaluateSession(buildSession(), DEFAULT_SETTINGS)
     const edited = updateMainTranscript(first, 'item-1', `${first.items[0].mainAnswer!.transcript} 补充一句边界条件。`)
     const second = await evaluateSession(edited, DEFAULT_SETTINGS)
-    expect(second.items[0].evaluation?.generatedAt).not.toBe(first.items[0].evaluation?.generatedAt)
     expect(second.items[0].evaluation?.inputSignature).not.toBe(first.items[0].evaluation?.inputSignature)
+    // 不要用 generatedAt 断言重评：同一毫秒内两次评估的时间戳可能相等（CI 上曾 flaky）。
+    // 用确定性派生字段证明确实按新转写重新评估了。
+    expect(second.items[0].evaluation!.speechSummary.spokenUnits).toBeGreaterThan(
+      first.items[0].evaluation!.speechSummary.spokenUnits
+    )
   })
 })

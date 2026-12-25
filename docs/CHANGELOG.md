@@ -9,6 +9,10 @@
 - 重写 README：项目定位、界面截图（`docs/assets/`）、功能一览、技术亮点、快速开始、语音识别与浏览器支持、架构与目录、质量门禁。
 - 新增 `LICENSE`（MIT）、`.github/workflows/ci.yml`（push/PR 跑 `npm ci && npm run check`）；`package.json` 补充 `license` / `repository` / `homepage` / `bugs`。
 
+### Fixed
+
+- 修复 `sessionEvaluation.test.ts` 用 `generatedAt` 时间戳断言缓存失效导致的 CI 偶发失败（同一毫秒两次评估时间戳相等）：改用 `spokenUnits` 等确定性派生字段。
+
 ### Chore
 
 - 新增 `.githooks/`：`pre-commit` 自动执行 `npm run check`（typecheck + 单测 + 构建，失败即拒绝提交）；`commit-msg` 校验 `<type>(<scope>): <摘要>` 格式（允许 Merge / Revert / fixup! / squash!）。
