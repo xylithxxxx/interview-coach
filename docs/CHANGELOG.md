@@ -2,7 +2,12 @@
 
 本文件记录产品迭代与缺陷修复。日期使用本地开发日期；版本号当前与 `package.json` 对齐。
 
-## [0.1.0] - 2026-12-25 — 提交检查自动化
+## [0.1.0] - 2026-12-25 — 开源准备与提交检查自动化
+
+### Added
+
+- 重写 README：项目定位、界面截图（`docs/assets/`）、功能一览、技术亮点、快速开始、语音识别与浏览器支持、架构与目录、质量门禁。
+- 新增 `LICENSE`（MIT）、`.github/workflows/ci.yml`（push/PR 跑 `npm ci && npm run check`）；`package.json` 补充 `license` / `repository` / `homepage` / `bugs`。
 
 ### Chore
 
