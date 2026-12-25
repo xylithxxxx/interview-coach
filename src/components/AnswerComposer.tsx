@@ -122,13 +122,19 @@ export function AnswerComposer({
   }
 
   function renderSpeechNotice() {
-    if (!speech.installingLocal && !speech.error) return null
+    if (!speech.installingLocal && !speech.error && !speech.notice) return null
     return (
       <>
         {speech.installingLocal && (
           <div className="inline-alert inline-alert--info">
             <AudioLines size={16} />
             <span>正在下载本地语音识别语言包（仅首次需要，约 30 秒；完成后改用本机识别，不再依赖云端）。</span>
+          </div>
+        )}
+        {speech.notice && (
+          <div className="inline-alert inline-alert--info">
+            <AudioLines size={16} />
+            <span>{speech.notice}</span>
           </div>
         )}
         {speech.error && (
@@ -176,7 +182,8 @@ export function AnswerComposer({
     timerRef.current = undefined
     startAtRef.current = null
     setMode('text')
-    setTextDraft(speech.finalText || textDraft)
+    // stop() 之后浏览器补发的 onend 会把还在滚动（interim）的字幕并进 finalText，别把它丢了。
+    setTextDraft(speech.finalText || speech.interimText || textDraft)
     setValidation(null)
   }
 

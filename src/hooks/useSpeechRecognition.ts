@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  applySpeechResult,
   canInstallLocalSpeech,
   chooseSpeechEngine,
+  commitSpeechTranscript,
+  decideSilentEngine,
   decideSpeechError,
   describeSpeechFailure,
+  EMPTY_SPEECH_TRANSCRIPT,
   SPEECH_LANG,
   SPEECH_RESTART_DELAY_MS,
+  SPEECH_SILENT_TIMEOUT_MS,
   type LocalSpeechAvailability,
-  type SpeechEngine
+  type SpeechEngine,
+  type SpeechTranscript
 } from '../lib/speechRecognition'
 
 type RecognitionResultEvent = {
@@ -29,6 +35,8 @@ type RecognitionLike = {
   onresult: ((event: RecognitionResultEvent) => void) | null
   onerror: ((event: { error: string }) => void) | null
   onend: (() => void) | null
+  /** 检测到人声（端点检测）时触发；用来判断「有在听但一条字幕都没出」。 */
+  onspeechstart?: (() => void) | null
   start: () => void
   stop: () => void
   abort: () => void
@@ -51,6 +59,8 @@ export function useSpeechRecognition() {
   const [finalText, setFinalTextState] = useState('')
   const [interimText, setInterimText] = useState('')
   const [error, setError] = useState<string | null>(null)
+  /** 引擎自动切换等非错误提示（展示给用户，但不当作失败）。 */
+  const [notice, setNotice] = useState<string | null>(null)
   const [engine, setEngine] = useState<SpeechEngine>('cloud')
   const [localAvailability, setLocalAvailability] = useState<LocalSpeechAvailability | null>(null)
   const [installingLocal, setInstallingLocal] = useState(false)
@@ -58,7 +68,8 @@ export function useSpeechRecognition() {
   const ctorRef = useRef<RecognitionCtor | null>(null)
   const recognitionRef = useRef<RecognitionLike | null>(null)
   const beginRef = useRef<() => void>(() => {})
-  const finalTextRef = useRef('')
+  /** 转写唯一事实来源：finalText（已确认）+ interimText（还在滚动）。 */
+  const transcriptRef = useRef<SpeechTranscript>({ ...EMPTY_SPEECH_TRANSCRIPT })
   const shouldListenRef = useRef(false)
   const manualStopRef = useRef(false)
   const restartTimerRef = useRef<number | undefined>(undefined)
@@ -74,6 +85,17 @@ export function useSpeechRecognition() {
   const gotResultRef = useRef(false)
   /** 自动下载语言包每个页面只尝试一次，失败后交给用户点按钮重试。 */
   const autoInstallAttemptedRef = useRef(false)
+  /** 「有在听但没出字幕」的看门狗：speechstart 之后开始计时，onresult 一到就取消。 */
+  const silentTimerRef = useRef<number | undefined>(undefined)
+  /** 本轮已经确认「没出过字幕」的引擎，避免在端侧/云端之间来回切。 */
+  const silentEnginesRef = useRef<Set<SpeechEngine>>(new Set())
+
+  const clearSilentTimer = useCallback(() => {
+    if (silentTimerRef.current) {
+      window.clearTimeout(silentTimerRef.current)
+      silentTimerRef.current = undefined
+    }
+  }, [])
 
   useEffect(() => {
     const speechWindow = window as typeof window & {
@@ -160,31 +182,97 @@ export function useSpeechRecognition() {
       }, delay)
     }
 
+    /** 把还没 final 的临时字幕并入最终文本（会话结束 / 用户点「答完了」时最常需要）。 */
+    const commitTranscript = () => {
+      const next = commitSpeechTranscript(transcriptRef.current)
+      if (next === transcriptRef.current) return
+      transcriptRef.current = next
+      setFinalTextState(next.finalText)
+      setInterimText(next.interimText)
+    }
+
+    /** 切到另一个引擎重来（abort 会走 onend → scheduleRestart → begin）。 */
+    const restartWithEngine = (next: SpeechEngine) => {
+      engineRef.current = next
+      setEngine(next)
+      if (activeRef.current) {
+        try {
+          recognition.abort()
+          return
+        } catch {
+          // 落到下面的延时重启
+        }
+      }
+      scheduleRestart(SPEECH_RESTART_DELAY_MS)
+    }
+
+    /**
+     * 检测到人声之后迟迟没有 result（Chrome 159 的端侧识别就是这种情况：
+     * start → audiostart → speechstart 都正常，但一条字幕都不出）。
+     * 不能一直干等：换另一个引擎再试，两个都试过就停下并说清楚。
+     */
+    const handleSilentEngine = () => {
+      if (!shouldListenRef.current) return
+      const current = engineRef.current
+      const decision = decideSilentEngine({
+        engine: current,
+        local: localAvailabilityRef.current,
+        tried: silentEnginesRef.current
+      })
+      silentEnginesRef.current.add(current)
+      if (decision === 'stop') {
+        shouldListenRef.current = false
+        setListening(false)
+        setError(describeSpeechFailure('silent'))
+        try {
+          recognition.abort()
+        } catch {
+          // ignore
+        }
+        return
+      }
+      const next: SpeechEngine = decision === 'switch-to-cloud' ? 'cloud' : 'local'
+      setNotice(
+        next === 'cloud'
+          ? '端侧语音识别没有返回字幕，已改用浏览器默认识别。'
+          : '浏览器默认的语音识别没有返回字幕，已改用端侧识别。'
+      )
+      restartWithEngine(next)
+    }
+
+    const armSilentWatchdog = () => {
+      if (silentTimerRef.current) return
+      silentTimerRef.current = window.setTimeout(() => {
+        silentTimerRef.current = undefined
+        handleSilentEngine()
+      }, SPEECH_SILENT_TIMEOUT_MS)
+    }
+
     recognition.onstart = () => {
       activeRef.current = true
       restartAttemptsRef.current = 0
     }
 
+    recognition.onspeechstart = () => {
+      armSilentWatchdog()
+    }
+
     recognition.onresult = (event) => {
-      let interim = ''
-      let newlyFinal = ''
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const result = event.results[i]
-        const text = result[0]?.transcript ?? ''
-        if (result.isFinal) newlyFinal += text
-        else interim += text
-      }
+      clearSilentTimer()
+      const next = applySpeechResult(transcriptRef.current, event)
+      transcriptRef.current = next
       networkRetriesRef.current = 0
       gotResultRef.current = true
-      if (newlyFinal) {
-        finalTextRef.current = `${finalTextRef.current}${newlyFinal}`
-        setFinalTextState(finalTextRef.current)
-      }
-      setInterimText(interim)
+      setFinalTextState(next.finalText)
+      setInterimText(next.interimText)
     }
 
     recognition.onerror = (event) => {
-      const local = localRejectedRef.current ? null : localAvailabilityRef.current
+      // 已经确认没出过字幕的端侧引擎，不再当作「可切换的备选」。
+      const local =
+        localRejectedRef.current || silentEnginesRef.current.has('local')
+          ? null
+          : localAvailabilityRef.current
       const decision = decideSpeechError(event.error, {
         engine: engineRef.current,
         local,
@@ -210,21 +298,29 @@ export function useSpeechRecognition() {
           scheduleRestart(decision.delayMs)
           return
         case 'stop':
-        default:
+        default: {
           shouldListenRef.current = false
           setListening(false)
+          // 端侧已经试过但没字幕时，云端连不上就不再提示「去下载本地语言包」。
+          const reason =
+            decision.reason === 'network' && silentEnginesRef.current.has('local')
+              ? 'silent'
+              : decision.reason
           setError(
-            describeSpeechFailure(decision.reason, {
+            describeSpeechFailure(reason, {
               code: decision.code,
               canInstallLocal: canInstallLocalSpeech(localAvailabilityRef.current)
             })
           )
+        }
       }
     }
 
     recognition.onend = () => {
       activeRef.current = false
-      setInterimText('')
+      clearSilentTimer()
+      // 会话结束：浏览器经常把最后一句话留在 interim 里不再补 final，先落袋为安。
+      commitTranscript()
       if (shouldListenRef.current && !manualStopRef.current) {
         scheduleRestart(SPEECH_RESTART_DELAY_MS)
       } else {
@@ -240,6 +336,10 @@ export function useSpeechRecognition() {
       shouldListenRef.current = false
       manualStopRef.current = true
       clearRestartTimer()
+      if (silentTimerRef.current) {
+        window.clearTimeout(silentTimerRef.current)
+        silentTimerRef.current = undefined
+      }
       try {
         recognition.abort()
       } catch {
@@ -273,6 +373,7 @@ export function useSpeechRecognition() {
         }
         localAvailabilityRef.current = 'available'
         localRejectedRef.current = false
+        silentEnginesRef.current.delete('local')
         setLocalAvailability('available')
         // 正在用云端监听且还没拿到任何字幕时，语言包就绪后立刻切到端侧识别接上。
         if (shouldListenRef.current && engineRef.current === 'cloud' && !gotResultRef.current) {
@@ -310,7 +411,10 @@ export function useSpeechRecognition() {
       return
     }
     setError(null)
+    setNotice(null)
     setInterimText('')
+    clearSilentTimer()
+    silentEnginesRef.current = new Set()
     gotResultRef.current = false
     networkRetriesRef.current = 0
     restartAttemptsRef.current = 0
@@ -330,11 +434,12 @@ export function useSpeechRecognition() {
       void installLocal({ quiet: true })
     }
     beginRef.current()
-  }, [installLocal])
+  }, [clearSilentTimer, installLocal])
 
   const stop = useCallback(() => {
     shouldListenRef.current = false
     manualStopRef.current = true
+    clearSilentTimer()
     if (restartTimerRef.current) {
       window.clearTimeout(restartTimerRef.current)
       restartTimerRef.current = undefined
@@ -345,8 +450,9 @@ export function useSpeechRecognition() {
       // ignore
     }
     setListening(false)
-    setInterimText('')
-  }, [])
+    // 注意：这里不清空 interimText。浏览器随后补发的 onresult / onend 会把它
+    // 并进 finalText（commitSpeechTranscript），提前清掉会把最后一句话丢掉。
+  }, [clearSilentTimer])
 
   const reset = useCallback(() => {
     shouldListenRef.current = false
@@ -356,6 +462,8 @@ export function useSpeechRecognition() {
     networkRetriesRef.current = 0
     restartAttemptsRef.current = 0
     localRejectedRef.current = false
+    silentEnginesRef.current = new Set()
+    clearSilentTimer()
     if (restartTimerRef.current) {
       window.clearTimeout(restartTimerRef.current)
       restartTimerRef.current = undefined
@@ -365,16 +473,18 @@ export function useSpeechRecognition() {
     } catch {
       // ignore
     }
-    finalTextRef.current = ''
+    transcriptRef.current = { ...EMPTY_SPEECH_TRANSCRIPT }
     setFinalTextState('')
     setInterimText('')
     setError(null)
+    setNotice(null)
     setListening(false)
-  }, [])
+  }, [clearSilentTimer])
 
   const setText = useCallback((text: string) => {
-    finalTextRef.current = text
+    transcriptRef.current = { finalText: text, interimText: '' }
     setFinalTextState(text)
+    setInterimText('')
   }, [])
 
   return {
@@ -384,6 +494,7 @@ export function useSpeechRecognition() {
     interimText,
     displayText: `${finalText}${interimText}`,
     error,
+    notice,
     engine,
     localAvailability,
     canInstallLocal: canInstallLocalSpeech(localAvailability),

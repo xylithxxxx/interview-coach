@@ -1,6 +1,6 @@
 # 开发交接与迭代上下文
 
-> 最后更新：2026-12-24
+> 最后更新：2026-12-25
 > 对应产品文档：`docs/PRD-v1.1.md`
 > 当前版本：`0.1.0`（MVP 可运行）
 
@@ -17,9 +17,9 @@
 
 **最近验证**：`npm run check` 通过。
 - TypeScript 严格检查通过。
-- Vitest：9 个测试文件、29 个测试通过。
+- Vitest：10 个测试文件、43 个测试通过（新增 `useSpeechRecognition.test.ts` 等 14 个用例）。
 - Vite 生产构建 + PWA 预缓存生成通过。
-- 浏览器验证：Chrome 159（合成麦克风）与 ego（Chrome 158）确认端侧识别语言包自动下载 → 切本地；注入 network 错误只重试 1 次后停止并出提示。
+- 浏览器验证（2026-12-25，Chrome 159 + `say` 合成中文语音灌入假麦克风）：端侧识别只触发 `speechstart`、不派发 `result` → 4s 后自动切云端 → 仍无字幕 → 停止并提示「端侧识别和云端识别都试过了…录音已保留…」。
 
 **交接快照时的仓库状态**：仓库尚无 Git 提交，当前文件均为未提交状态。若后续已建立提交，以 Git 历史为准。
 
@@ -221,7 +221,7 @@ React Pages / Components
 ### 已自动化
 `npm run check`：
 - `npm run typecheck`：通过。
-- `npm test`：9 个文件、29 个测试通过：
+- `npm test`：10 个文件、43 个测试通过：
   - `questionBank.test.ts`：域覆盖、题目完整性、追问长度
   - `evaluator.test.ts`：高分确定性、弱答案、追问半对、自定义题
   - `speechMetrics.test.ts`：分词、口头禅、正则关键词、`__proto__` 回归
@@ -230,7 +230,8 @@ React Pages / Components
   - `sessionEvaluation.test.ts`：输入签名复用、转写变更失效
   - `sync.test.ts`：时间戳合并、墓碑、防复活
   - `backup.test.ts`：API Key 脱敏、格式校验
-  - `speechRecognition.test.ts`：端侧/云端选择、错误决策（network 只重试一次）、失败文案
+  - `speechRecognition.test.ts`：端侧/云端选择、错误决策（network 只重试一次）、失败文案、转写累积（interim→final、onend 提交）、静默引擎决策
+  - `useSpeechRecognition.test.ts`（jsdom + @testing-library/react）：驱动 hook 的完整事件链——只拿到 interim 后 stop()+onend 仍有文本、会话提前结束后继续拼接、端侧无字幕自动切云端、两个引擎都无字幕时停止并给文案
 - `npm run build`：通过，生成 PWA。
 - 提交门禁：`.githooks/pre-commit` 自动跑 `npm run check`；`.githooks/commit-msg` 校验 `<type>(<scope>): 摘要`。`npm install` 的 `prepare` 自动设置 `core.hooksPath`。
 
@@ -253,7 +254,7 @@ React Pages / Components
 | 优先级 | 问题 | 影响 | 建议 |
 |---|---|---|---|
 | P1 | 同步服务无鉴权/HTTPS | 不能暴露公网 | 上线多人前加认证、HTTPS、限流；或明确只本机使用 |
-| P1 | 语音：Chrome 端侧识别已接入并验证，但只验证了合成流/注入错误 | 真实人声准确率、Safari/Firefox 端侧不可用时的体验未抽样 | 补 3-5 条真人录音的端侧识别抽样；Safari 走系统听写、Firefox 走文字兜底需真机确认 |
+| P1 | 语音：Chrome 159 端侧识别（`processLocally`）只触发 `speechstart`、不派发 `result`（SODA 已识别但不回传）；应用层只能 4s 后切云端/提示 | 本机云端被网络阻断时最终无字幕，只能手动改文字 | 已加静默看门狗 + 引擎互切 + 明确文案；需在能连 Google 云端的网络 / 其它 Chrome 版本上复测端侧是否恢复；必要时考虑内置 WASM 识别 |
 | P1 | 真实模型供应商未做稳定性抽样 | AI 模式分数可能波动 | 固定 rubric + 同输入缓存已有；补 3 家兼容接口重复评估抽样 |
 | P2 | 无入库 E2E | 关键流程回归靠手测 | 新增 Playwright 测试，覆盖 3 题流程、录音、重练对比、同步 |
 | P2 | 多标签页状态不自动互推 | 两个标签同时打开时，一边保存另一边不即时刷新 | 增加 `storage`/`BroadcastChannel` 监听后合并状态 |
@@ -270,6 +271,7 @@ React Pages / Components
 | 报告页白屏/React #31 | 新字段是否为对象渲染到 JSX；特别是术语标签 `termDisplayLabel` 是否用 `hasOwnProperty`；先 `npm run dev` 看堆栈 |
 | 点开始说没反应/仍显示开始页 | `AnswerComposer.startListening` 是否 `setMode('speech')`；`speechStarted`；`useSpeechRecognition` 是否支持 |
 | 实时字幕提示「浏览器默认的云端语音识别连不上」 | Chrome 默认识别走 Google 云端；看 `SpeechRecognition.available({langs:['zh-CN'],processLocally:true})` 是否 `available`/`downloadable`；能否点到「下载本地语音识别语言包」；`inspect` `useSpeechRecognition` 的 `engine` 状态 |
+| 录音成功但转写完是空的 | 先看 `useSpeechRecognition`：`onend` 是否调了 `commitSpeechTranscript()`（临时字幕是否并入 finalText）；再看 `engine` 是不是 `local`、有没有 `speechstart` 却没 `result`（Chrome 159 端侧静默）；`window` 里 `SpeechRecognition.available({langs:['zh-CN'],processLocally:true})` 的值 |
 | 录音丢/重录后出现旧音频 | `useMediaRecorder.discardRef`、`reset()`、`onstop` 顺序 |
 | 录音刷新后消失 | `settings.retainAudio`、`putAudio` 是否成功、`audioId` 是否写入 attempt、`useAudioUrls` 是否取到 Blob |
 | 追问超限/重复追问 | `pickNextFollowUp` 的 `remainingBudget`、`remainingQuestionLimit`、`askedIds`、`skipped` |
@@ -319,3 +321,16 @@ React Pages / Components
 - **下次排查顺序**：`onerror` 的 `event.error` → `SpeechRecognition.available()` → 终端 curl 外部探测 → 再怀疑应用代码。不要先怀疑 CORS / 协议 / 权限。
 - **相关代码 / 测试**：`src/lib/speechRecognition.ts`、`src/hooks/useSpeechRecognition.ts`、`src/test/speechRecognition.test.ts`、`docs/ARCHITECTURE.md` §3「语音识别策略」、`AGENTS.md` 踩坑 #8。
 - **尚未验证的边界**：真人说话的端侧识别准确率；Safari / Firefox 无端侧识别时的体验（它们没有 `available()/install()`，目前走云端→文字兜底）。
+
+### 2026-12-25 · 录音成功但「回看转写」是空的
+
+- **现象**：点「开始说」→ 录音成功（有音频、有计时），字幕区一直是空的；点「答完了」后转写 textarea 也是空的。用户侧反馈「语音识别应该是浏览器加载的（端侧语言包）做的，但录音成功后没有文本」。
+- **先查了什么**：`npm test` 里只有 `speechRecognition.test.ts` 的纯策略函数（chooseSpeechEngine / decideSpeechError / 文案），**没有**覆盖「result 事件 → finalText」的测试；12-24 的浏览器验证只确认了 `start → audiostart`（合成麦克风没有语音内容），没验证过真出字。
+- **复现（可重跑）**：`say -v Tingting -o /tmp/answer-zh.aiff "…" && afconvert -f WAVE -d LEI16@16000 -c 1 … /tmp/answer-zh.wav`，Chrome 159 带 `--use-fake-device-for-media-stream --use-fake-ui-for-media-stream --use-file-for-fake-audio-capture=/tmp/answer-zh.wav`，profile 用已装 zh-CN 语言包的目录；页面里 `new SpeechRecognition()` + `processLocally = true` 监听 `start/audiostart/speechstart/result/error/end`。
+- **两层根因**：
+  1. 应用层：`useSpeechRecognition.onresult` 只认 `isFinal`，`stop()` 和 `onend` 都会 `setInterimText('')` → 浏览器把最后一句话留在 interim、不补 final（`onend` 时不补）时，文字被直接丢掉。
+  2. 浏览器层：Chrome 159 的端侧识别 `start → audiostart → speechstart` 全正常、`--enable-logging=stderr` 里 SODA 也打了 `Final recognition has been created`，但页面**从来收不到 `result` 事件**（`en-US` 语言包、`interimResults` 开关、`continuous`、`maxAlternatives`、`WebSpeechTimestamps` 开关都试过，无差异；换裸 `SpeechRecognition` 也一样 → 不是 hook 的问题）。
+- **修复**：见 `docs/CHANGELOG.md` 2026-12-25 条目 —— `commitSpeechTranscript()` 在 `onend` 提交临时字幕；`speechstart` 后 4s 无 `result` 的静默看门狗 `decideSilentEngine()` 在端侧/云端之间互切一次，两边都没字时停下并说清楚；`useSpeechRecognition.test.ts` 用假 `SpeechRecognition` 驱动 hook 补回归测试。
+- **下次排查顺序**：`git log` 看测试有没有覆盖事件链 → 用假音频文件复现 → 在页面里加 `addEventListener('result'|'error'|'speechstart'|'end')` 打点 → `--enable-logging=stderr` 看 SODA 日志 → 再判断是浏览器层还是应用层。
+- **相关代码 / 测试**：`src/lib/speechRecognition.ts`（`applySpeechResult` / `commitSpeechTranscript` / `decideSilentEngine`）、`src/hooks/useSpeechRecognition.ts`、`src/test/speechRecognition.test.ts`、`src/test/useSpeechRecognition.test.ts`。
+- **尚未验证的边界**：能真的出字的引擎上（云端可达 / 端侧正常的 Chrome）整条链路；真人录音的端侧识别。

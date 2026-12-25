@@ -48,9 +48,16 @@ Node HTTP server ─────────────┘
 - 挂载时探测 `available({ langs:['zh-CN'], processLocally:true })`：`available` 直接用端侧；`downloadable/downloading` 在用户点击「开始说」的手势里后台 `install()`，完成后自动切端侧；无此 API 时等同 `null`。
 - 错误决策（纯函数 `decideSpeechError`）：
   - `no-speech` / `aborted` → 忽略，`onend` 后按 160ms 重启（连续收音）；
-  - 云端 `network` → 端侧已就绪则 `switch-to-local`；否则退避 800ms 重试 1 次，之后 `stop`（不再无限重启）；
+  - 云端 `network` → 端侧已就绪且没被判静默 → `switch-to-local`；否则退避 800ms 重试 1 次，之后 `stop`（不再无限重启）；
   - 端侧 `language-not-supported` 或 `network` → `switch-to-cloud`（每轮最多一次，不来回切）；
   - `not-allowed` / `service-not-allowed` → 权限文案；`audio-capture` → 麦克风占用文案；其它 → 通用文案。
+- 转写累积（纯函数 `applySpeechResult` / `commitSpeechTranscript`，`SpeechTranscript = { finalText, interimText }`）：
+  - `onresult`：`isFinal` 片段追加进 `finalText`，非 final 整段替换 `interimText`（按 `resultIndex` 合并）；
+  - `onend` / `stop()` 收尾：调用 `commitSpeechTranscript()` 把还没 final 的 `interimText` 并入 `finalText`（Chrome 常在会话结束时不补 final，否则最后一句话会丢）；只有 `reset()` 才清空。
+- 静默看门狗（`SPEECH_SILENT_TIMEOUT_MS = 4000`，纯函数 `decideSilentEngine`）：
+  - `speechstart` 后 4s 仍无任何 `result` → 认为该引擎没在出字幕，本轮标记为 tried 并 `abort()` 换另一个引擎重来（端侧 ↔ 云端各给一次机会，不来回切），UI 用 `notice` 非错误提示说明；
+  - 两个引擎都试过仍无字幕 → 停止并给 `describeSpeechFailure('silent')` 文案（「端侧识别和云端识别都试过了…录音已保留…」）；`network` 停止时若端侧也已经试过，同样用 `silent` 文案；
+  - 背景：Chrome 159 端侧识别（`processLocally=true`）会 `start → audiostart → speechstart` 但不派发 `result`（SODA 日志已产出 final）。
 - `start()` 抛错（上一轮未收尾）→ 最多 5 次延时重启；拿到 `onresult` 后清空 `network` 重试计数。
 4. 主答提交时调用 `pickNextFollowUp()`：
    - 仅在主答存在 `missing` 必答要点时追问；

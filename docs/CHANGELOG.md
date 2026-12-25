@@ -2,6 +2,35 @@
 
 本文件记录产品迭代与缺陷修复。日期使用本地开发日期；版本号当前与 `package.json` 对齐。
 
+## [0.1.0] - 2026-12-25 — 修复「录音成功但转写为空」
+
+### Fixed
+
+- 修复**语音记录成功、但转写为空**的问题，两层根因分别处理：
+  1. **应用层丢字**：`useSpeechRecognition` 只把 `isFinal` 的结果写进 `finalText`，而 `stop()` / `onend` 里会直接清空 `interimText`（还在滚动、浏览器不再补 `isFinal` 的最后一句话）。Chrome 常在 `onend` 时不补 final → 说了半天，答完「回看转写」是空的。现在 `onend`（会话结束）与用户点「答完了」收尾时都会调用 `commitSpeechTranscript()`，把临时的 `interim` 并入最终文本；重录/重置才清空。
+  2. **端侧引擎静默**：Chrome 159 的端侧识别（`processLocally = true`）会正常触发 `start → audiostart → speechstart`，但**一条 `result` 都不派发**（SODA 日志里有 `Final recognition has been created`，页面收不到）。这时旧代码会一直干等、无任何提示。新增看门狗：`speechstart` 后 4s（`SPEECH_SILENT_TIMEOUT_MS`）仍无 `result` → 自动换另一个引擎（端侧 ↔ 浏览器默认云端）再试，并在字幕区给出「端侧语音识别没有返回字幕，已改用浏览器默认识别。」；两个引擎都试过仍无结果 → 停止并提示「浏览器的语音识别没有返回任何文字（端侧识别和云端识别都试过了）。录音已保留，可直接修改文字或改用文字作答。」（新失败原因 `silent`，不会来回切）。
+- `describeSpeechFailure` 增加 `silent` 文案；`decideSilentEngine()` 纯函数决定换引擎还是停（同一轮每个引擎只给一次机会）；`network` 停止时若端侧已试过且无字幕，改用 `silent` 文案，不再误导用户去下载已装好的语言包。
+- `AnswerComposer`：语音切文字时带上 `interimText`，避免 `stop()` 后还有未提交字幕时被丢掉；展示 `speech.notice`（引擎切换说明）。
+
+### Added
+
+- `src/lib/speechRecognition.ts` 新增纯函数：`applySpeechResult()`（合并 result 事件）、`commitSpeechTranscript()`（会话结束提交临时字幕）、`decideSilentEngine()`（静默引擎决策）；`SpeechTranscript` / `EMPTY_SPEECH_TRANSCRIPT` 类型与常量。
+- 单元测试（+14）：`src/test/speechRecognition.test.ts` 增加转写累积（interim → final、跨会话拼接、onend 提交）、静默引擎决策、`silent` 文案；新增 `src/test/useSpeechRecognition.test.ts`（jsdom + `@testing-library/react`，5 个用例）直接驱动 hook：只拿到 interim 后 `stop()` + `onend` 仍有最终文本、会话提前结束后继续拼接、端侧无字幕自动切云端、两个引擎都无字幕时停止并给文案、云端 `network` + 端侧已试过时的文案。
+- devDependencies：`jsdom`、`@testing-library/react`、`@testing-library/dom`（仅测试用）。
+
+### Verified
+
+- `npm run check`：10 个测试文件 / 43 个测试通过；TypeScript 与 PWA 构建通过。
+- Chrome 159 复现（`--use-file-for-fake-audio-capture` 灌入 `say -v Tingting` 中文语音，profile 已装 zh-CN 端侧语言包）：
+  - 修复前：`available = available` → `start → audiostart → speechstart` → 15s 内 0 个 `result`；答完「回看转写」`textarea` 为空；同样的脚本用裸 `new SpeechRecognition()` 也一样（说明不是 hook 的锅），Chrome 日志可见 SODA 已产出 final。
+  - 修复后：4s 后自动切云端（`processLocally=false`），云端也被阻断（无 `network` 事件，同样静默）→ 4s 后停止并显示「端侧识别和云端识别都试过了…录音已保留…」。
+  - 未验证（环境所限）：有真实转写时的完整链路（本机 Google 云端被网络阻断、端侧无 result），由单元测试覆盖。
+
+### Known limitations
+
+- Chrome 159 端侧识别「有 `speechstart` 但不派发 `result`」是浏览器侧行为，应用层只能检测并切换/提示，无法让端侧出字。
+- 4s 静默阈值是经验值；用户长时间不出声不会被判静默（看门狗由 `speechstart` 触发）。
+
 ## [0.1.0] - 2026-12-25 — 开源准备与提交检查自动化
 
 ### Added

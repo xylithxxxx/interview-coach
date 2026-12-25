@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applySpeechResult,
   canInstallLocalSpeech,
   chooseSpeechEngine,
+  commitSpeechTranscript,
+  decideSilentEngine,
   decideSpeechError,
   describeSpeechFailure,
+  EMPTY_SPEECH_TRANSCRIPT,
   MAX_CLOUD_NETWORK_RETRIES,
   SPEECH_NETWORK_RETRY_DELAY_MS,
   type LocalSpeechAvailability
@@ -104,5 +108,111 @@ describe('speech recognition strategy', () => {
     expect(describeSpeechFailure('generic', { code: 'bad-grammar' })).toContain('bad-grammar')
     expect(describeSpeechFailure('permission')).toContain('权限')
     expect(local('available')).toBe('available')
+  })
+})
+
+describe('speech transcript accumulation', () => {
+  const result = (transcript: string, isFinal: boolean) => ({
+    isFinal,
+    0: { transcript }
+  })
+
+  it('keeps interim text separate until a result is marked final', () => {
+    let transcript = EMPTY_SPEECH_TRANSCRIPT
+    transcript = applySpeechResult(transcript, {
+      resultIndex: 0,
+      results: [result('我觉得', false)]
+    })
+    expect(transcript).toEqual({ finalText: '', interimText: '我觉得' })
+
+    transcript = applySpeechResult(transcript, {
+      resultIndex: 0,
+      results: [result('我觉得', true)]
+    })
+    expect(transcript).toEqual({ finalText: '我觉得', interimText: '' })
+  })
+
+  it('appends final segments and replaces interim text across events', () => {
+    let transcript = EMPTY_SPEECH_TRANSCRIPT
+    transcript = applySpeechResult(transcript, {
+      resultIndex: 0,
+      results: [result('首先', true), result('我们要', false)]
+    })
+    expect(transcript).toEqual({ finalText: '首先', interimText: '我们要' })
+
+    transcript = applySpeechResult(transcript, {
+      resultIndex: 1,
+      results: [result('首先', true), result('我们要先看目标', false)]
+    })
+    expect(transcript).toEqual({ finalText: '首先', interimText: '我们要先看目标' })
+
+    transcript = applySpeechResult(transcript, {
+      resultIndex: 1,
+      results: [result('首先', true), result('我们要先看目标。', true)]
+    })
+    expect(transcript).toEqual({ finalText: '首先我们要先看目标。', interimText: '' })
+  })
+
+  it('commits leftover interim text when the session ends (stop/onend)', () => {
+    // 复现：说了一句话，浏览器只给了 interim（isFinal=false），然后 onend。
+    // 旧实现会把它清空 → 「录音成功但转写是空的」。现在必须落成 finalText。
+    let transcript = EMPTY_SPEECH_TRANSCRIPT
+    transcript = applySpeechResult(transcript, {
+      resultIndex: 0,
+      results: [result('我觉得这个问题', false), result('可以从两方面看', false)]
+    })
+    expect(transcript.finalText).toBe('')
+
+    transcript = commitSpeechTranscript(transcript)
+    expect(transcript).toEqual({
+      finalText: '我觉得这个问题可以从两方面看',
+      interimText: ''
+    })
+    // 再提交一次不会重复追加。
+    expect(commitSpeechTranscript(transcript)).toEqual(transcript)
+  })
+
+  it('keeps text that was final before the session ended', () => {
+    let transcript = applySpeechResult(EMPTY_SPEECH_TRANSCRIPT, {
+      resultIndex: 0,
+      results: [result('第一段', true), result('第二段', false)]
+    })
+    transcript = commitSpeechTranscript(transcript)
+    expect(transcript.finalText).toBe('第一段第二段')
+    expect(transcript.interimText).toBe('')
+  })
+})
+
+describe('silent engine watchdog', () => {
+  it('falls back to the cloud engine when on-device recognition returns nothing', () => {
+    expect(
+      decideSilentEngine({ engine: 'local', local: 'available', tried: [] })
+    ).toBe('switch-to-cloud')
+  })
+
+  it('falls back to on-device recognition when the cloud engine returns nothing', () => {
+    expect(decideSilentEngine({ engine: 'cloud', local: 'available', tried: [] })).toBe(
+      'switch-to-local'
+    )
+  })
+
+  it('stops once both engines were given a chance', () => {
+    expect(
+      decideSilentEngine({ engine: 'cloud', local: 'available', tried: ['local'] })
+    ).toBe('stop')
+    expect(
+      decideSilentEngine({ engine: 'local', local: 'available', tried: ['cloud'] })
+    ).toBe('stop')
+  })
+
+  it('stops when the other engine cannot be used without a user gesture', () => {
+    expect(decideSilentEngine({ engine: 'cloud', local: 'downloadable', tried: [] })).toBe('stop')
+    expect(decideSilentEngine({ engine: 'cloud', local: null, tried: [] })).toBe('stop')
+  })
+
+  it('explains that nothing was transcribed and the recording is kept', () => {
+    const copy = describeSpeechFailure('silent')
+    expect(copy).toContain('录音已保留')
+    expect(copy).toContain('端侧识别')
   })
 })

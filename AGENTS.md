@@ -75,6 +75,11 @@ npm start         # 生产服务（先 build）
    - **不要往这些方向查（已验证排除）**：CORS / 同源策略 / http→https 混合内容（识别请求由浏览器进程发起，不是页面 fetch）；`localhost` 属于安全上下文，能开始录音就说明权限与 secure context 没问题；也不是浏览器版本或 zh-CN 不支持。
    - 先做 3 个探测再下结论：① DevTools console 看识别实例 `onerror` 的 `event.error`；② `await (window.SpeechRecognition || window.webkitSpeechRecognition).available({ langs: ['zh-CN'], processLocally: true })` → `available | downloadable | downloading | unavailable`；③ 在**终端** `curl -I https://www.google.com/speech-api/v2/recognize`（浏览器之外没有 CORS，仍失败＝网络层阻断）。
    - 正解：Chrome 139+ 端侧识别 `processLocally = true` + `install()` 语言包（`install()` 必须在用户点击的调用栈里，否则 `NotAllowedError`；语言包走 `dl.google.com` / `update.googleapis.com`，与 `www.google.com` 可达性无关）；云端失败最多退避重试 1 次就停并给可操作文案，**禁止在 `onerror` / `onend` 里无限重启**。实现与测试：`src/lib/speechRecognition.ts`、`src/hooks/useSpeechRecognition.ts`、`src/test/speechRecognition.test.ts`。
+9. **Chrome 159 端侧识别会「静默」：有 `speechstart` 但没有 `result`**（2026-12-25 踩过，复盘见 `docs/DEV-HANDOFF.md` §11）：
+   - 现象：录音成功、字幕区一直空、答完转写也是空；`available()` 是 `available`，日志里 SODA 已打 `Final recognition has been created`，但页面收不到 `result`。
+   - 两层原因：① 应用层：`onresult` 只认 `isFinal`，而 `stop()`/`onend` 又把 `interimText` 清空 → 最后一句话丢字（现在 `onend` 会 `commitSpeechTranscript()`）；② 浏览器层：端侧引擎真的一条 `result` 都不派发（换裸 `SpeechRecognition` 一样）→ 只能 `speechstart` 后 4s 看门狗 `decideSilentEngine()` 换引擎再试，两边都不出字就停下说明白。
+   - **测试**：`src/test/speechRecognition.test.ts`（纯函数）+ `src/test/useSpeechRecognition.test.ts`（jsdom + @testing-library/react 驱动 hook 的完整事件链）。改语音识别必须两边都跑。
+   - 复现用 `say -v Tingting -o x.aiff "…" && afconvert -f WAVE -d LEI16@16000 -c 1 x.aiff x.wav` + Chrome `--use-file-for-fake-audio-capture=x.wav`（profile 要有已装的 zh-CN 语言包）。
 
 ## 修 bug 工作流
 
