@@ -2,6 +2,13 @@
 
 本文件记录产品迭代与缺陷修复。日期使用本地开发日期；版本号当前与 `package.json` 对齐。
 
+## [0.1.0] - 2026-12-25 — 提交检查自动化
+
+### Chore
+
+- 新增 `.githooks/`：`pre-commit` 自动执行 `npm run check`（typecheck + 单测 + 构建，失败即拒绝提交）；`commit-msg` 校验 `<type>(<scope>): <摘要>` 格式（允许 Merge / Revert / fixup! / squash!）。
+- `package.json` 增加 `prepare`：`npm install` 时自动执行 `git config core.hooksPath .githooks`，新克隆无需手动配置。
+
 ## [0.1.0] - 2026-12-24 — 语音识别本地优先 + 失败策略收敛
 
 ### Fixed
@@ -33,7 +40,6 @@
 ### Docs
 
 - `AGENTS.md` 踩坑 #8 与 `docs/DEV-HANDOFF.md` §11 补充语音识别故障复盘：现象、已被排除的错误假设（CORS / 协议 / 权限 / 浏览器版本）、3 步外部探测法、正解（`processLocally` + `install()` 手势要求 + 云端有限重试），避免后续迭代重复误判。
-- `AGENTS.md` 新增「提交规范」（一个逻辑改动一个 commit；动手前先提交基线）与 `docs/DEV-HANDOFF.md` §11 提交粒度复盘。
 
 ## [0.1.0] - 2026-12-23 — MVP 可运行版本
 

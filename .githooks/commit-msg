@@ -1,0 +1,13 @@
+#!/bin/sh
+# 提交信息格式：<type>(<scope>): <摘要>
+# type ∈ feat | fix | docs | chore | test | refactor | perf | build | ci | style | revert
+msg_file="$1"
+first_line=$(head -n 1 "$msg_file")
+case "$first_line" in
+  Merge\ *|Revert\ *|fixup!\ *|squash!\ *) exit 0 ;;
+esac
+if ! printf '%s' "$first_line" | grep -Eq '^(feat|fix|docs|chore|test|refactor|perf|build|ci|style|revert)(\([A-Za-z0-9._/-]+\))?!?: .+'; then
+  echo "提交信息格式不符：$first_line" >&2
+  echo "应为 <type>(<scope>): <摘要>，type ∈ feat|fix|docs|chore|test|refactor|perf|build|ci|style|revert" >&2
+  exit 1
+fi

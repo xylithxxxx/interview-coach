@@ -1,0 +1,4 @@
+#!/bin/sh
+# 提交门禁：typecheck + 单测 + 构建，任何一步失败都拒绝提交。
+# 新克隆执行 `npm install` 后由 package.json 的 prepare 自动启用（core.hooksPath）。
+npm run check

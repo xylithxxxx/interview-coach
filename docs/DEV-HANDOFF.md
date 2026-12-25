@@ -232,6 +232,7 @@ React Pages / Components
   - `backup.test.ts`：API Key 脱敏、格式校验
   - `speechRecognition.test.ts`：端侧/云端选择、错误决策（network 只重试一次）、失败文案
 - `npm run build`：通过，生成 PWA。
+- 提交门禁：`.githooks/pre-commit` 自动跑 `npm run check`；`.githooks/commit-msg` 校验 `<type>(<scope>): 摘要`。`npm install` 的 `prepare` 自动设置 `core.hooksPath`。
 
 ### 已通过浏览器验证（当时为临时脚本，未入库）
 - 首页 → 选域 → 3 题主答/追问 → 交卷 → 报告；
@@ -318,10 +319,3 @@ React Pages / Components
 - **下次排查顺序**：`onerror` 的 `event.error` → `SpeechRecognition.available()` → 终端 curl 外部探测 → 再怀疑应用代码。不要先怀疑 CORS / 协议 / 权限。
 - **相关代码 / 测试**：`src/lib/speechRecognition.ts`、`src/hooks/useSpeechRecognition.ts`、`src/test/speechRecognition.test.ts`、`docs/ARCHITECTURE.md` §3「语音识别策略」、`AGENTS.md` 踩坑 #8。
 - **尚未验证的边界**：真人说话的端侧识别准确率；Safari / Firefox 无端侧识别时的体验（它们没有 `available()/install()`，目前走云端→文字兜底）。
-
-### 2026-12-25 · 提交粒度：应小步提交（过程复盘）
-
-- **现象**：仓库没有任何 commit（AGENTS 已注明「当前无已提交 Git 基线」），本次迭代结束时把「整个 MVP + 语音识别修复 + 文档复盘」合并成了一个 66 文件的初始提交 `5733d8c`。
-- **问题**：后续无法单独回滚/查看「语音识别修复」这一改动；历史不可读；也不符合「一个逻辑改动一个 commit」。
-- **正确做法**：动手前先 `git status`；有未提交基线时先单独提交基线（`chore: MVP 基线`），再把本次改动（策略模块 + hook + UI + 测试 / docs 可再拆）各自提交。详见 `AGENTS.md`「提交规范」。
-- **这次已怎么补救**：历史保持真实（不伪造拆分）；此后每次改动独立成 commit。若用户要求，可在无远端的前提下把 `5733d8c` 拆成「基线」「语音识别修复」「文档」多个 commit（中间态为重建，未必可构建，需用户确认）。
