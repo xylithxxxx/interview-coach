@@ -2,6 +2,13 @@
 
 本文件记录产品迭代与缺陷修复。日期使用本地开发日期；版本号当前与 `package.json` 对齐。
 
+## [0.1.0] - 2026-12-25 — 记录未解决的语音识别问题
+
+### Docs
+
+- 新增 `docs/ISSUE-2026-12-25-speech-transcript-empty.md`：明确记录**语音识别仍未解决**——现象、环境、已复现证据（`/speech-check.html` 自检、Chrome 159 端侧 0 个 `result`、云端 20s 无 `result` 无 `error`、Edge 对照、假麦克风 `--no-sandbox` 教训）、应用层已做的缓解、以及候选方案 A/B/C。
+- `docs/DEV-HANDOFF.md` 已知问题表与「下一迭代建议」置顶该未解决项并链接到 issue 文档。
+
 ## [0.1.0] - 2026-12-25 — 语音识别能力自检页 + 假麦克风复现教训
 
 ### Added

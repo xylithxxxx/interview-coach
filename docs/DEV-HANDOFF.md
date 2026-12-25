@@ -254,7 +254,7 @@ React Pages / Components
 | 优先级 | 问题 | 影响 | 建议 |
 |---|---|---|---|
 | P1 | 同步服务无鉴权/HTTPS | 不能暴露公网 | 上线多人前加认证、HTTPS、限流；或明确只本机使用 |
-| P1 | 语音：Chrome 159 端侧识别（`processLocally`）只触发 `speechstart`、不派发 `result`（SODA 已识别但不回传）；应用层只能 4s 后切云端/提示 | 本机云端被网络阻断时最终无字幕，只能手动改文字 | 已加静默看门狗 + 引擎互切 + 明确文案；需在能连 Google 云端的网络 / 其它 Chrome 版本上复测端侧是否恢复；必要时考虑内置 WASM 识别 |
+| P1 | **未解决**：语音识别拿不到文字 — Chrome 159 端侧识别只触发 `speechstart`、不派发 `result`（SODA 已识别但不回传）；云端被网络阻断。详见 [`docs/ISSUE-2026-12-25-speech-transcript-empty.md`](ISSUE-2026-12-25-speech-transcript-empty.md) | 语音作答无字幕，只能手改文字；文字作答不受影响 | 应用层已缓解（静默看门狗 + 引擎互切 + 明确文案）；下一步候选：A OpenAI 兼容 `/audio/transcriptions` 代理 / B WASM Whisper / C 换 Edge；或换网络/Chrome 版本复测端侧 |
 | P1 | 真实模型供应商未做稳定性抽样 | AI 模式分数可能波动 | 固定 rubric + 同输入缓存已有；补 3 家兼容接口重复评估抽样 |
 | P2 | 无入库 E2E | 关键流程回归靠手测 | 新增 Playwright 测试，覆盖 3 题流程、录音、重练对比、同步 |
 | P2 | 多标签页状态不自动互推 | 两个标签同时打开时，一边保存另一边不即时刷新 | 增加 `storage`/`BroadcastChannel` 监听后合并状态 |
@@ -284,6 +284,7 @@ React Pages / Components
 ## 9. 下一迭代建议
 
 ### 先做（稳定性/交付）
+0. **未解决的语音识别问题**（见 `docs/ISSUE-2026-12-25-speech-transcript-empty.md`）：Chrome 159 端侧不派发 `result`、云端被阻断；需选定后端方案（OpenAI 兼容 transcription 代理 / WASM Whisper / 换浏览器）。
 1. 加可入库的 Playwright E2E（3 题流程 + 追问 + 报告 + 转写修正 + 重练对比 + 录音 mock）。
 2. 多标签页同步（`storage` 事件或 BroadcastChannel）。
 3. 真机语音回归：Chrome/Edge/Safari、权限拒绝、无语音识别、长时间录音；端侧识别真人录音抽样（目前只有合成流与注入错误验证）。
